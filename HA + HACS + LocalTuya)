@@ -1,0 +1,91 @@
+#!/bin/bash
+set -e
+
+INSTALL_DIR="$HOME/tuya-local"
+echo "🏠 Установка Home Assistant + HACS + LocalTuya..."
+
+# Создание структуры
+mkdir -p "$INSTALL_DIR/config/custom_components" "$INSTALL_DIR/backups"
+sudo chown -R $USER:$USER "$INSTALL_DIR" 2>/dev/null || true
+chmod -R u+rwx "$INSTALL_DIR"
+
+# docker-compose.yml
+cat > "$INSTALL_DIR/docker-compose.yml" << 'EOF'
+version: '3.8'
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:stable
+    container_name: homeassistant
+    privileged: true
+    network_mode: host
+    environment:
+      - TZ=Europe/Chisinau
+    volumes:
+      - ./config:/config
+      - /etc/localtime:/etc/localtime:ro
+    restart: unless-stopped
+EOF
+
+# Запуск контейнера
+cd "$INSTALL_DIR"
+if ! docker compose version &> /dev/null; then
+  echo "❌ Docker Compose не установлен. Выполните:"
+  echo "   sudo apt install -y docker-compose-plugin"
+  exit 1
+fi
+
+echo "🐳 Запуск Home Assistant..."
+docker compose up -d
+
+echo "⏳ Ожидание инициализации (120 сек)..."
+sleep 120
+
+# Установка HACS
+echo "📦 Установка HACS..."
+cd "$INSTALL_DIR/config/custom_components"
+if [ ! -f hacs.zip ]; then
+  wget https://github.com/hacs/integration/releases/latest/download/hacs.zip
+fi
+rm -rf hacs
+unzip -q hacs.zip -d hacs
+rm hacs.zip
+
+# Исправление прав
+sudo chown -R $USER:$USER "$INSTALL_DIR/config"
+chmod -R u+rw "$INSTALL_DIR/config"
+
+# Перезагрузка HA
+echo "🔄 Перезагрузка Home Assistant..."
+docker compose restart homeassistant
+sleep 60
+
+# Базовая конфигурация
+cat > "$INSTALL_DIR/config/configuration.yaml" << 'EOF'
+default_config:
+
+logger:
+  default: warning
+
+automation: !include automations.yaml
+EOF
+
+cat > "$INSTALL_DIR/config/automations.yaml" << 'EOF'
+[]
+EOF
+
+sudo chown -R $USER:$USER "$INSTALL_DIR/config"
+chmod -R u+rw "$INSTALL_DIR/config"
+
+LOCAL_IP=$(hostname -I | awk '{print $1}')
+echo -e "\n✅ Установка завершена!"
+echo "   Интерфейс: http://$LOCAL_IP:8123"
+echo "   HACS будет доступен через 1-2 минуты после перезагрузки"
+echo -e "\n🔧 Дальнейшие шаги:"
+echo "   1. Откройте интерфейс и завершите первоначальную настройку"
+echo "   2. Через 2 минуты: Settings → Devices & Services → + Add Integration → 'HACS'"
+echo "   3. После установки HACS: HACS → Integrations → 'Explore & Add Repositories'"
+echo "   4. Найдите 'LocalTuya' → Install → Restart"
+echo "   5. Добавьте устройства через 'LocalTuya' интеграцию"
+echo -e "\n⚠️  КРИТИЧЕСКИ ВАЖНО:"
+echo "   После добавления устройств в LocalTuya — УДАЛИТЕ их из приложения Smart Life!"
+echo "   Это отвяжет устройства от облака и они будут работать БЕЗ интернета."
